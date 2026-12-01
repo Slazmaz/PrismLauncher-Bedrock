@@ -38,6 +38,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: write
     outputs:
       build: ${{ steps.check.outputs.build }}
       tag: ${{ steps.check.outputs.tag }}
@@ -86,6 +87,19 @@ jobs:
           git push origin HEAD:bedrock
           git tag -f "$TAG"
           git push -f origin "refs/tags/$TAG"
+
+      - name: Keep upstream workflows disabled
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Workflow files merged in from upstream start out enabled; only this one should run here.
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows" --jq '.workflows[] | select(.state == "active") | "\(.id) \(.path)"' |
+          while read -r id path; do
+            if [ "$path" != ".github/workflows/bedrock-fork.yml" ]; then
+              gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/$id/disable" && echo "Disabled $path"
+            fi
+          done
 
   build:
     needs: sync
