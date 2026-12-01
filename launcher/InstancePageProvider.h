@@ -17,6 +17,9 @@
 #include "ui/pages/instance/TexturePackPage.h"
 #include "ui/pages/instance/VersionPage.h"
 #include "ui/pages/instance/WorldListPage.h"
+#ifdef Q_OS_WIN
+#include "bedrock/BedrockIntegration.h"  // [bedrock-fork]
+#endif
 
 class InstancePageProvider : protected QObject, public BasePageProvider {
     Q_OBJECT
@@ -26,6 +29,11 @@ class InstancePageProvider : protected QObject, public BasePageProvider {
     virtual ~InstancePageProvider() = default;
     virtual QList<BasePage*> getPages() override
     {
+#ifdef Q_OS_WIN
+        if (Bedrock::isBedrockInstance(inst)) {  // [bedrock-fork]
+            return Bedrock::instancePages(inst);
+        }
+#endif
         QList<BasePage*> values;
         values.append(new LogPage(inst));
         values.append(new VersionPage(inst));

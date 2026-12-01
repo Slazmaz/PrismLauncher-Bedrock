@@ -74,6 +74,9 @@
 #include "ui/pages/modplatform/modrinth/ModrinthPage.h"
 #include "ui/pages/modplatform/technic/TechnicPage.h"
 #include "ui/widgets/PageContainer.h"
+#ifdef Q_OS_WIN
+#include "bedrock/BedrockIntegration.h"  // [bedrock-fork]
+#endif
 
 NewInstanceDialog::NewInstanceDialog(const QString& initialGroup,
                                      const QString& url,
@@ -256,6 +259,9 @@ QList<BasePage*> NewInstanceDialog::getPages()
     pages.append(new FTBImportAPP::ImportFTBPage(this));
     pages.append(new ModrinthPage(this));
     pages.append(new TechnicPage(this));
+#ifdef Q_OS_WIN
+    pages.append(Bedrock::createNewInstancePage(this));  // [bedrock-fork]
+#endif
 
     return pages;
 }

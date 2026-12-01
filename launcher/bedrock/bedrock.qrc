@@ -1,0 +1,11 @@
+<!DOCTYPE RCC>
+<!-- [bedrock-fork] Merged into Prism's built-in icon theme folder, so no upstream .qrc needs editing. -->
+<RCC version="1.0">
+    <qresource prefix="/icons/multimc">
+        <file alias="scalable/instances/bedrock.svg">resources/bedrock.svg</file>
+    </qresource>
+    <qresource prefix="/bedrock">
+        <!-- First-seen dates of UWP-era versions (from the mc-w10-versiondb history). That era is frozen. -->
+        <file alias="uwp-release-dates.json">resources/uwp-release-dates.json</file>
+    </qresource>
+</RCC>

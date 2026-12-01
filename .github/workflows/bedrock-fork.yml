@@ -1,0 +1,161 @@
+# [bedrock-fork] Keeps this fork in step with upstream Prism Launcher releases.
+#
+# Daily (or on demand) it:
+#   1. finds the latest upstream release tag (e.g. 12.0.1),
+#   2. merges it into the `bedrock` branch (fails loudly on conflicts, which only happen
+#      if upstream touches the few lines marked [bedrock-fork]),
+#   3. builds the Windows MSVC installer/portable packages with the built-in updater
+#      pointed at THIS repository, and publishes them as release `<tag>-bedrock`.
+#
+# The launcher's normal "Check for updates" then installs these releases.
+# Pushes/tags made with GITHUB_TOKEN do not trigger upstream's own workflows.
+
+name: Bedrock fork release
+
+on:
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+    inputs:
+      upstream-tag:
+        description: Upstream tag to build (default = latest upstream release)
+        required: false
+        type: string
+      force:
+        description: Rebuild even if the release already exists
+        required: false
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: bedrock-fork-release
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+      tag: ${{ steps.check.outputs.tag }}
+      upstream: ${{ steps.check.outputs.upstream }}
+    steps:
+      - name: Checkout bedrock branch
+        uses: actions/checkout@v4
+        with:
+          ref: bedrock
+          fetch-depth: 0
+
+      - name: Decide what to build
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.upstream-tag }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          up="$INPUT_TAG"
+          [ -n "$up" ] || up=$(gh api repos/PrismLauncher/PrismLauncher/releases/latest --jq .tag_name)
+          tag="$up-bedrock"
+          echo "upstream=$up" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [ "$FORCE" != "true" ] && gh release view "$tag" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "Release $tag already exists, nothing to do."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Merge upstream release
+        if: steps.check.outputs.build == 'true'
+        env:
+          UPSTREAM: ${{ steps.check.outputs.upstream }}
+          TAG: ${{ steps.check.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/PrismLauncher/PrismLauncher.git
+          git fetch --no-tags upstream "refs/tags/$UPSTREAM:refs/tags/upstream-$UPSTREAM"
+          if ! git merge --no-edit -m "Merge upstream $UPSTREAM into bedrock" "upstream-$UPSTREAM"; then
+            echo "::error::Merging upstream $UPSTREAM conflicts with the Bedrock changes. Resolve locally: git fetch upstream tag $UPSTREAM && git merge $UPSTREAM"
+            git diff --name-only --diff-filter=U
+            exit 1
+          fi
+          git push origin HEAD:bedrock
+          git tag -f "$TAG"
+          git push -f origin "refs/tags/$TAG"
+
+  build:
+    needs: sync
+    if: needs.sync.outputs.build == 'true'
+    runs-on: windows-2022
+    permissions:
+      contents: write
+      packages: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      ARTIFACT_NAME: Windows-MSVC-Qt6
+      BUILD_PLATFORM: bedrock-fork
+      BUILD_TYPE: Release
+      CMAKE_PRESET: ci
+      TAG: ${{ needs.sync.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.sync.outputs.tag }}
+          submodules: true
+
+      - name: Read upstream Qt version
+        id: qt
+        run: |
+          qt=$(awk '/artifact-name: Windows-MSVC$/ {f=1} f && /qt-version:/ {print $2; exit}' .github/workflows/build.yml)
+          echo "Qt $qt"
+          echo "version=$qt" >> "$GITHUB_OUTPUT"
+
+      - name: Setup dependencies
+        id: setup-dependencies
+        uses: ./.github/actions/setup-dependencies
+        with:
+          build-type: ${{ env.BUILD_TYPE }}
+          artifact-name: Windows-MSVC
+          vcvars-arch: amd64
+          qt-version: ${{ steps.qt.outputs.version }}
+
+      - name: Configure
+        run: |
+          cmake --preset "$CMAKE_PRESET" \
+            -D VCPKG_HOST_TRIPLET="$VCPKG_TRIPLET" -D VCPKG_TARGET_TRIPLET="$VCPKG_TRIPLET" \
+            -D Launcher_UPDATER_GITHUB_REPO="https://github.com/${{ github.repository }}"
+
+      - name: Build
+        run: cmake --build --preset "$CMAKE_PRESET" --config "$BUILD_TYPE"
+
+      - name: Package
+        uses: ./.github/actions/package/windows
+        with:
+          version: ${{ env.TAG }}
+          build-type: ${{ env.BUILD_TYPE }}
+          artifact-name: Windows-MSVC
+          azure-client-id: ""
+          azure-tenant-id: ""
+          azure-subscription-id: ""
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM: ${{ needs.sync.outputs.upstream }}
+        shell: pwsh
+        run: |
+          $name = "PrismLauncher-Windows-MSVC"
+          Move-Item PrismLauncher-Setup.exe "$name-Setup-$env:TAG.exe"
+          Compress-Archive -Path install-portable\* -DestinationPath "$name-Portable-$env:TAG.zip"
+          Compress-Archive -Path install\* -DestinationPath "$name-$env:TAG.zip"
+          $notes = "Prism Launcher $env:UPSTREAM with the Bedrock Edition manager.`n`nUpstream changes: https://github.com/PrismLauncher/PrismLauncher/releases/tag/$env:UPSTREAM"
+          gh release delete $env:TAG --yes 2>$null
+          gh release create $env:TAG --verify-tag --latest --title "Prism Launcher $env:UPSTREAM (Bedrock)" --notes $notes `
+            "$name-Setup-$env:TAG.exe" "$name-Portable-$env:TAG.zip" "$name-$env:TAG.zip"

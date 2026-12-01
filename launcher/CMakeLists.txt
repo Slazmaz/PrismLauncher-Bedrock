@@ -1190,6 +1190,8 @@ if(WIN32)
     )
 endif()
 
+include(bedrock/Bedrock.cmake) # [bedrock-fork]
+
 qt_add_resources(LAUNCHER_RESOURCES
     resources/backgrounds/backgrounds.qrc
     resources/multimc/multimc.qrc

@@ -64,6 +64,9 @@
 #ifdef Q_OS_WIN32
 #include <windows.h>
 #endif
+#ifdef Q_OS_WIN
+#include "bedrock/BedrockIntegration.h"  // [bedrock-fork]
+#endif
 
 const static int g_GROUP_FILE_FORMAT_VERSION = 1;
 
@@ -710,6 +713,11 @@ std::unique_ptr<MinecraftInstance> InstanceList::loadInstance(const InstanceId& 
     instanceSettings->registerSetting("InstanceType", "");
 
     const QString instType = instanceSettings->get("InstanceType").toString();
+#ifdef Q_OS_WIN
+    if (instType == Bedrock::INSTANCE_TYPE) {  // [bedrock-fork]
+        return Bedrock::loadInstance(m_globalSettings, std::move(instanceSettings), instanceRoot);
+    }
+#endif
     if (!instType.isEmpty() && instType != "OneSix") {
         qDebug() << "Instance " << id << "has invalid type" << instType;
         return nullptr;
