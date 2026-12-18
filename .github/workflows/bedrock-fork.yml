@@ -5,7 +5,8 @@
 #   2. merges it into the `bedrock` branch (fails loudly on conflicts, which only happen
 #      if upstream touches the few lines marked [bedrock-fork]),
 #   3. builds the Windows MSVC installer/portable packages with the built-in updater
-#      pointed at THIS repository, and publishes them as release `<tag>-bedrock`.
+#      pointed at THIS repository, and publishes them as release `<tag>-bedrock`,
+#   4. builds the Linux AppImage and portable tarball and adds them to that release.
 #
 # The launcher's normal "Check for updates" then installs these releases.
 # Pushes/tags made with GITHUB_TOKEN do not trigger upstream's own workflows.
@@ -173,3 +174,63 @@ jobs:
           gh release delete $env:TAG --yes 2>$null
           gh release create $env:TAG --verify-tag --latest --title "Prism Launcher $env:UPSTREAM (Bedrock)" --notes $notes `
             "$name-Setup-$env:TAG.exe" "$name-Portable-$env:TAG.zip" "$name-$env:TAG.zip"
+
+  linux:
+    needs: [sync, build]
+    if: needs.sync.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      ARTIFACT_NAME: Linux-Qt6
+      BUILD_PLATFORM: bedrock-fork
+      BUILD_TYPE: Release
+      CMAKE_PRESET: ci
+      TAG: ${{ needs.sync.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.sync.outputs.tag }}
+          submodules: true
+
+      - name: Read upstream Qt version
+        id: qt
+        run: |
+          qt=$(awk '/artifact-name: Linux$/ {f=1} f && /qt-version:/ {print $2; exit}' .github/workflows/build.yml)
+          echo "Qt $qt"
+          echo "version=$qt" >> "$GITHUB_OUTPUT"
+
+      - name: Setup dependencies
+        id: setup-dependencies
+        uses: ./.github/actions/setup-dependencies
+        with:
+          build-type: ${{ env.BUILD_TYPE }}
+          artifact-name: Linux
+          qt-version: ${{ steps.qt.outputs.version }}
+
+      - name: Configure
+        run: |
+          cmake --preset "$CMAKE_PRESET" \
+            -D VCPKG_HOST_TRIPLET="$VCPKG_TRIPLET" -D VCPKG_TARGET_TRIPLET="$VCPKG_TRIPLET" \
+            -D Launcher_UPDATER_GITHUB_REPO="https://github.com/${{ github.repository }}"
+
+      - name: Build
+        run: cmake --build --preset "$CMAKE_PRESET" --config "$BUILD_TYPE"
+
+      - name: Package
+        uses: ./.github/actions/package/linux
+        with:
+          version: ${{ env.TAG }}
+          build-type: ${{ steps.setup-dependencies.outputs.build-type }}
+          artifact-name: Linux
+          qt-version: ${{ steps.setup-dependencies.outputs.qt-version }}
+
+      - name: Add to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mv PrismLauncher-Linux-*-x86_64.AppImage "PrismLauncher-Linux-x86_64-$TAG.AppImage"
+          mv PrismLauncher-portable.tar.gz "PrismLauncher-Linux-x86_64-Portable-$TAG.tar.gz"
+          gh release upload "$TAG" --clobber -R "$GITHUB_REPOSITORY" \
+            "PrismLauncher-Linux-x86_64-$TAG.AppImage" "PrismLauncher-Linux-x86_64-Portable-$TAG.tar.gz"
