@@ -145,7 +145,9 @@ InstanceWindow::InstanceWindow(MinecraftInstance* instance, QWidget* parent) : Q
 
     // add ourself as the modpack page's instance window
     {
-        static_cast<ManagedPackPage*>(m_container->getPage("managed_pack"))->setInstanceWindow(this);
+        // [bedrock-fork] Bedrock instances have their own page set, without a modpack page.
+        if (auto* page = static_cast<ManagedPackPage*>(m_container->getPage("managed_pack")))
+            page->setInstanceWindow(this);
     }
 
     show();
