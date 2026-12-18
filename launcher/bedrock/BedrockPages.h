@@ -4,6 +4,9 @@
 
 #include <QWidget>
 
+#include <QPointer>
+#include <QProcess>
+
 #include "InstanceTask.h"
 #include "ui/pages/BasePage.h"
 
@@ -69,20 +72,36 @@ class InstanceVersionPage : public QWidget, public BasePage {
    private:
     void updateLabel();
     void removeUnused();
+    void importBuild();
+    void exportBuild();
+    Version instanceVersion() const;
     BedrockInstance* m_inst;
     VersionPicker* m_picker;
     QLabel* m_current;
 };
 
-/// Writes a new Bedrock instance.cfg; the game itself is downloaded on first launch.
+class Installer;
+
+/// Writes a new Bedrock instance.cfg and installs its version (unless another instance already did).
+/// The launch-time InstallStep stays as a fallback for versions removed from the store afterwards.
 class CreationTask : public InstanceTask {
     Q_OBJECT
    public:
     explicit CreationTask(const Version& v) : m_version(v) {}
     void executeTask() override;
+    bool abort() override;
 
    private:
+    void writeInstance();
+    void install();
+    /// Linux: runs `bedrock-on-linux setup` for the version (WineGDK engine + game patches), as the first launch would.
+    void prepare();
+
     Version m_version;
+    QPointer<Installer> m_installer;
+    QPointer<QProcess> m_proc;
+    QStringList m_output;
+    bool m_aborting = false;
 };
 
 }  // namespace Bedrock

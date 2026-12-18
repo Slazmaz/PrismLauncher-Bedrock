@@ -2,6 +2,7 @@
 #include "BedrockIntegration.h"
 
 #include <QDir>
+#include <QFileDialog>
 #include <QMessageBox>
 
 #include "Application.h"
@@ -59,6 +60,24 @@ QList<BasePage*> instancePages(MinecraftInstance* inst)
 BasePage* createNewInstancePage(NewInstanceDialog* dialog)
 {
     return new NewInstancePage(dialog);
+}
+
+QString ensureBolExecutable(QWidget* parent)
+{
+    QString bol = store()->bolExecutable();
+    if (!bol.isEmpty())
+        return bol;
+    QMessageBox::information(parent, QObject::tr("BedrockOnLinux needed"),
+                             QObject::tr("Bedrock runs on Linux through BedrockOnLinux (WineGDK).\n\n"
+                                         "Download its AppImage from %1, then select it in the next window.")
+                                 .arg(BOL_RELEASES));
+    bol = QFileDialog::getOpenFileName(parent, QObject::tr("Select bedrock-on-linux"), QDir::homePath(),
+                                       QObject::tr("BedrockOnLinux (*.AppImage *.pyz bedrock-on-linux);;All files (*)"));
+    if (bol.isEmpty())
+        return {};
+    QFile::setPermissions(bol, QFile::permissions(bol) | QFileDevice::ExeOwner);
+    store()->setBolExecutable(bol);
+    return bol;
 }
 
 void confirmReplacingStoreInstall(QWidget* parent, bool preview, std::function<void(bool)> done)

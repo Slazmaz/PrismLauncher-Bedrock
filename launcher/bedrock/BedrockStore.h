@@ -13,6 +13,10 @@
 
 namespace Bedrock {
 
+/// Linux: marker file in a version folder once `bedrock-on-linux setup` has prepared it.
+constexpr auto BOL_PREPARED_MARKER = ".prism-bol-prepared";
+constexpr auto BOL_RELEASES = "https://github.com/Wyze3306/BedrockOnLinux/releases/latest";
+
 /// A version extracted into <root>/versions/<id>/ (described by bedrock-version.json).
 struct InstalledVersion {
     QString id;
@@ -51,6 +55,14 @@ class Store : public QObject {
     QString versionsDir() const;
     QString downloadsDir() const;
     QString cacheDir() const;
+    /// Linux: data folder of the BedrockOnLinux copy Prism drives (BOL_HOME), shared by all Bedrock instances.
+    QString bolHome() const;
+    /// Linux: the bedrock-on-linux executable (saved choice, else from PATH). Empty if unknown.
+    QString bolExecutable() const;
+    void setBolExecutable(const QString& path);
+    /// Linux: makes BedrockOnLinux run `v` on its next setup/play.
+    bool pointBolAt(const InstalledVersion& v, QString* error) const;
+
     /// UWP worlds are parked here while another build of the same package is registered.
     QString uwpDataParkingDir(const QString& family) const;
 

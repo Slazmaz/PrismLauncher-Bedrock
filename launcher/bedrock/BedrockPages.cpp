@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "BedrockPages.h"
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QDesktopServices>
+#include <QFileDialog>
+#include <QProgressDialog>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QLocale>
 #include <QMessageBox>
+#include <QRegularExpression>
+#include <QProcessEnvironment>
+#include <QFile>
 #include <QPushButton>
 #include <QSet>
 #include <QTreeWidget>
@@ -20,8 +26,12 @@
 #include "InstanceList.h"
 #include "settings/INISettingsObject.h"
 #include "ui/dialogs/NewInstanceDialog.h"
+#include "ui/dialogs/ProgressDialog.h"
+#include "MMCZip.h"
+#include "archive/ExportToZipTask.h"
 
 #include "BedrockInstance.h"
+#include "BedrockInstaller.h"
 #include "BedrockIntegration.h"
 #include "BedrockStore.h"
 #include "BedrockVersionList.h"
@@ -132,8 +142,13 @@ void VersionPicker::rebuild()
 NewInstancePage::NewInstancePage(NewInstanceDialog* dialog, QWidget* parent) : QWidget(parent), m_dialog(dialog)
 {
     m_picker = new VersionPicker;
+#ifdef Q_OS_WIN
     auto* note = new QLabel(tr("The game is downloaded the first time you launch the instance. "
                                "Needs Windows Developer Mode and Minecraft for Windows on your Microsoft account."));
+#else
+    auto* note = new QLabel(tr("The build is downloaded from the configured build address the first time you launch the instance, "
+                               "or imported on its Version page. It runs through BedrockOnLinux (WineGDK) with your Microsoft account."));
+#endif
     note->setWordWrap(true);
     auto* layout = new QVBoxLayout(this);
     layout->addWidget(m_picker, 1);
@@ -162,12 +177,18 @@ InstanceVersionPage::InstanceVersionPage(BedrockInstance* inst, QWidget* parent)
     m_picker = new VersionPicker;
     auto* use = new QPushButton(tr("Use selected version"));
     auto* folder = new QPushButton(QIcon::fromTheme("viewfolder"), tr("Game files"));
+    auto* importBuild = new QPushButton(QIcon::fromTheme("import"), tr("Import build..."));
+    importBuild->setToolTip(tr("Install this instance's version from a build archive (.zip made with \"Export build\")."));
+    auto* exportBuild = new QPushButton(QIcon::fromTheme("export"), tr("Export build..."));
+    exportBuild->setToolTip(tr("Save this instance's installed version as a build archive, to install it on another computer."));
     auto* cleanup = new QPushButton(QIcon::fromTheme("delete"), tr("Delete unused downloads"));
     cleanup->setToolTip(tr("Delete downloaded Bedrock versions that no instance uses. Worlds are not affected."));
 
     auto* buttons = new QHBoxLayout;
     buttons->addWidget(use);
     buttons->addStretch(1);
+    buttons->addWidget(importBuild);
+    buttons->addWidget(exportBuild);
     buttons->addWidget(folder);
     buttons->addWidget(cleanup);
 
@@ -193,7 +214,81 @@ InstanceVersionPage::InstanceVersionPage(BedrockInstance* inst, QWidget* parent)
         QDesktopServices::openUrl(QUrl::fromLocalFile(iv ? iv->dir : store()->versionsDir()));
     });
     connect(cleanup, &QPushButton::clicked, this, &InstanceVersionPage::removeUnused);
+    connect(importBuild, &QPushButton::clicked, this, &InstanceVersionPage::importBuild);
+    connect(exportBuild, &QPushButton::clicked, this, &InstanceVersionPage::exportBuild);
     updateLabel();
+}
+
+Version InstanceVersionPage::instanceVersion() const
+{
+    if (const Version* v = versionList()->find(m_inst->versionId()))
+        return *v;
+    Version v;
+    v.name = m_inst->versionName();
+    v.preview = m_inst->isPreview();
+    v.kind = m_inst->packageKind();
+    return v;
+}
+
+void InstanceVersionPage::importBuild()
+{
+    if (m_inst->isRunning()) {
+        QMessageBox::information(this, tr("Instance running"), tr("Close the game first."));
+        return;
+    }
+    const Version v = instanceVersion();
+    const QString file = QFileDialog::getOpenFileName(this, tr("Import Bedrock %1 build").arg(v.name), QDir::homePath(),
+                                                      tr("Build archives (*.zip)"));
+    if (file.isEmpty())
+        return;
+
+    auto* installer = new Installer(store(), v, this);
+    installer->setLocalArchive(file);
+    auto* dialog = new QProgressDialog(tr("Importing %1...").arg(v.name), tr("Cancel"), 0, 0, this);
+    dialog->setWindowModality(Qt::WindowModal);
+    dialog->setMinimumDuration(0);
+    connect(dialog, &QProgressDialog::canceled, installer, &Installer::cancel);
+    connect(installer, &Installer::progress, dialog, [dialog](const QString& status, qint64, qint64) { dialog->setLabelText(status); });
+    connect(installer, &Installer::finished, this, [this, installer, dialog, v](bool ok, const QString& error) {
+        installer->deleteLater();
+        dialog->deleteLater();
+        if (ok)
+            QMessageBox::information(this, tr("Imported"), tr("Bedrock %1 is installed.").arg(v.name));
+        else
+            QMessageBox::warning(this, tr("Import failed"), error);
+        updateLabel();
+    });
+    dialog->show();
+    installer->start();
+}
+
+void InstanceVersionPage::exportBuild()
+{
+    const auto installed = store()->installed();
+    const InstalledVersion* iv = store()->findInstalled(installed, m_inst->versionId());
+    if (!iv) {
+        QMessageBox::information(this, tr("Not installed"),
+                                 tr("Bedrock %1 is not installed yet. Launch the instance once to install it.").arg(m_inst->versionName()));
+        return;
+    }
+    const QString output = QFileDialog::getSaveFileName(this, tr("Export Bedrock %1 build").arg(iv->name),
+                                                        QDir(QDir::homePath()).filePath(iv->id + ".zip"), tr("Build archives (*.zip)"));
+    if (output.isEmpty())
+        return;
+
+    QFileInfoList files;
+    MMCZip::collectFileListRecursively(iv->dir, nullptr, &files,
+                                       [](const QFileInfo& f) { return f.fileName() == ".prism-bol-prepared"; });
+    auto task = makeShared<MMCZip::ExportToZipTask>(output, iv->dir, files, "", false);
+    ProgressDialog progress(this);
+    progress.execWithTask(task.get());
+    if (task->wasSuccessful())
+        QMessageBox::information(this, tr("Exported"),
+                                 tr("Saved %1.\n\nUpload it so that the build download address finds it as %2.zip, "
+                                    "or import it on the other computer.")
+                                     .arg(output, iv->id));
+    else
+        QMessageBox::warning(this, tr("Export failed"), task->failReason());
 }
 
 void InstanceVersionPage::openedImpl()
@@ -253,16 +348,151 @@ void InstanceVersionPage::removeUnused()
 void CreationTask::executeTask()
 {
     setStatus(tr("Creating Bedrock instance %1").arg(m_version.name));
+    setAbortable(true);
+    writeInstance();
+
+    const auto installed = store()->installed();
+    if (store()->findInstalled(installed, m_version.id()))
+        return prepare();  // shared between instances: already downloaded
+
+    if (m_version.kind == PackageKind::Gdk) {
+        // Installing a GDK build temporarily replaces whatever build of the package Windows has (no-op on Linux).
+        confirmReplacingStoreInstall(QApplication::activeWindow(), m_version.preview, [this](bool proceed) {
+            if (proceed)
+                install();
+            else
+                emitAborted();
+        });
+    } else {
+        install();
+    }
+}
+
+void CreationTask::writeInstance()
+{
     BedrockInstance inst(m_globalSettings, std::make_unique<INISettingsObject>(FS::PathCombine(m_stagingPath, "instance.cfg")),
                          m_stagingPath);
-    {
-        const SettingsObject::Lock lock(inst.settings());
-        inst.setVersion(m_version);
-        inst.setName(name());
-        // The dialog only shows suggested icons; unless the user picked one, it hands us "default" (grass).
-        inst.setIconKey(m_instIcon.isEmpty() || m_instIcon == "default" ? QStringLiteral("bedrock") : m_instIcon);
-    }
+    const SettingsObject::Lock lock(inst.settings());
+    inst.setVersion(m_version);
+    inst.setName(name());
+    // The dialog only shows suggested icons; unless the user picked one, it hands us "default" (grass).
+    inst.setIconKey(m_instIcon.isEmpty() || m_instIcon == "default" ? QStringLiteral("bedrock") : m_instIcon);
+}
+
+void CreationTask::install()
+{
+    if (m_aborting)
+        return emitAborted();
+    auto* installer = new Installer(store(), m_version, this);
+    m_installer = installer;
+    connect(installer, &Installer::progress, this, [this](const QString& status, qint64 done, qint64 total) {
+        setStatus(status);
+        if (total > 0) {
+            setDetails(tr("%1 of %2").arg(QLocale().formattedDataSize(done), QLocale().formattedDataSize(total)));
+            setProgress(done, total);
+        } else {
+            setDetails({});
+            setProgress(0, 0);
+        }
+    });
+    connect(installer, &Installer::finished, this, [this, installer](bool ok, const QString& error) {
+        installer->deleteLater();
+        if (ok)
+            prepare();
+        else if (m_aborting)
+            emitAborted();
+        else
+            emitFailed(tr("Installing Bedrock %1 failed:\n%2").arg(m_version.name, error));
+    });
+    installer->start();
+}
+
+void CreationTask::prepare()
+{
+#ifdef Q_OS_WIN
     emitSucceeded();
+#else
+    if (m_aborting)
+        return emitAborted();
+    const auto installed = store()->installed();
+    const InstalledVersion* v = store()->findInstalled(installed, m_version.id());
+    if (!v)
+        return emitFailed(tr("Bedrock %1 was installed but cannot be found.").arg(m_version.name));
+    if (QFile::exists(QDir(v->dir).filePath(BOL_PREPARED_MARKER)))
+        return emitSucceeded();
+
+    const QString bol = ensureBolExecutable(QApplication::activeWindow());
+    if (bol.isEmpty())
+        return emitSucceeded();  // the game is installed; launching asks again and prepares it then
+    QString error;
+    if (!store()->pointBolAt(*v, &error))
+        return emitFailed(error);
+
+    setStatus(tr("Preparing Bedrock %1...").arg(m_version.name));
+    setDetails({});
+    setProgress(0, 0);
+    m_output.clear();
+
+    auto* proc = new QProcess(this);
+    m_proc = proc;
+    auto env = QProcessEnvironment::systemEnvironment();
+    env.insert("BOL_HOME", store()->bolHome());
+    env.insert("NO_COLOR", "1");
+    proc->setProcessEnvironment(env);
+    proc->setWorkingDirectory(store()->bolHome());
+    proc->setProcessChannelMode(QProcess::MergedChannels);
+    connect(proc, &QProcess::readyReadStandardOutput, this, [this, proc] {
+        static const QRegularExpression ansi(QStringLiteral("\\x1b\\[[0-9;?]*[A-Za-z]"));
+        static const QRegularExpression lineBreak(QStringLiteral("[\\r\\n]"));
+        for (QString line : QString::fromUtf8(proc->readAllStandardOutput()).split(lineBreak)) {
+            line = line.remove(ansi).trimmed();
+            if (line.isEmpty())
+                continue;
+            // Shown beside the status: keep it short so it doesn't squeeze the status into a narrow column.
+            constexpr int maxDetails = 48;
+            setDetails(line.size() > maxDetails ? line.left(maxDetails - 1).trimmed() + QChar(0x2026) : line);
+            m_output << line;  // full lines go into the error message if setup fails
+            if (m_output.size() > 15)
+                m_output.removeFirst();
+        }
+    });
+    connect(proc, &QProcess::errorOccurred, this, [this, proc, bol](QProcess::ProcessError e) {
+        if (e != QProcess::FailedToStart)
+            return;
+        proc->deleteLater();
+        emitFailed(tr("Could not start %1: %2").arg(bol, proc->errorString()));
+    });
+    connect(proc, &QProcess::finished, this, [this, proc, dir = v->dir](int code, QProcess::ExitStatus exit) {
+        proc->deleteLater();
+        if (m_aborting)
+            return emitAborted();
+        if (exit != QProcess::NormalExit || code != 0)
+            return emitFailed(tr("Preparing Bedrock %1 failed (bedrock-on-linux setup, exit code %2):\n\n%3")
+                                  .arg(m_version.name)
+                                  .arg(code)
+                                  .arg(m_output.join('\n')));
+        QFile marker(QDir(dir).filePath(BOL_PREPARED_MARKER));
+        if (marker.open(QIODevice::WriteOnly))
+            marker.close();
+        emitSucceeded();
+    });
+    proc->start(bol, { "setup" });
+#endif
+}
+
+bool CreationTask::abort()
+{
+    if (!isRunning())
+        return false;
+    m_aborting = true;
+    if (m_installer)
+        m_installer->cancel();  // reports back through Installer::finished
+    if (m_proc && m_proc->state() != QProcess::NotRunning) {
+        m_proc->terminate();
+        if (!m_proc->waitForFinished(10000))
+            m_proc->kill();
+    }
+    return true;
 }
 
 }  // namespace Bedrock

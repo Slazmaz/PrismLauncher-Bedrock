@@ -74,7 +74,7 @@
 #include "ui/pages/modplatform/modrinth/ModrinthPage.h"
 #include "ui/pages/modplatform/technic/TechnicPage.h"
 #include "ui/widgets/PageContainer.h"
-#ifdef Q_OS_WIN
+#ifdef PRISM_BEDROCK
 #include "bedrock/BedrockIntegration.h"  // [bedrock-fork]
 #endif
 
@@ -259,7 +259,7 @@ QList<BasePage*> NewInstanceDialog::getPages()
     pages.append(new FTBImportAPP::ImportFTBPage(this));
     pages.append(new ModrinthPage(this));
     pages.append(new TechnicPage(this));
-#ifdef Q_OS_WIN
+#ifdef PRISM_BEDROCK
     pages.append(Bedrock::createNewInstancePage(this));  // [bedrock-fork]
 #endif
 

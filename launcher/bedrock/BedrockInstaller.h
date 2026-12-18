@@ -19,6 +19,13 @@ class Installer : public QObject {
    public:
     Installer(Store* store, const Version& version, QObject* parent = nullptr);
 
+    /// Installs from a build archive on disk instead of downloading.
+    void setLocalArchive(const QString& path);
+    /// Whether this build comes from a build archive (always on Linux) rather than from Microsoft.
+    bool archiveMode() const;
+    /// Address of the GitHub API entry for the release holding `v`'s build archive, empty if none is configured.
+    static QString archiveReleaseUrl(const Version& v);
+
     void start();
     void cancel();
     const Version& version() const { return m_version; }
@@ -30,8 +37,10 @@ class Installer : public QObject {
 
    private:
     void resolveUwpUrl();
+    void resolveArchiveUrl();
     void download(const QStringList& urls, int index);
     void extract();
+    void extractArchive(const QString& archive, bool removeArchive);
     void finish(bool ok, const QString& error = {});
 
     QString downloadPath() const;
@@ -43,6 +52,7 @@ class Installer : public QObject {
     QNetworkAccessManager m_nam;
     QPointer<QNetworkReply> m_reply;
     QFile m_file;
+    QString m_localArchive;
     bool m_cancelled = false;
     bool m_done = false;
 };

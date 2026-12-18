@@ -34,6 +34,9 @@ QList<BasePage*> instancePages(MinecraftInstance* inst);
 Store* store();
 VersionList* versionList();
 
+/// Linux: the bedrock-on-linux executable, asking the user to pick it if it isn't known yet. Empty if they cancel.
+QString ensureBolExecutable(QWidget* parent);
+
 /// If Windows has the Store/Xbox-app build of the package installed, asks before it gets replaced.
 void confirmReplacingStoreInstall(QWidget* parent, bool preview, std::function<void(bool proceed)> done);
 }  // namespace Bedrock

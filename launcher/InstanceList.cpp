@@ -64,7 +64,7 @@
 #ifdef Q_OS_WIN32
 #include <windows.h>
 #endif
-#ifdef Q_OS_WIN
+#ifdef PRISM_BEDROCK
 #include "bedrock/BedrockIntegration.h"  // [bedrock-fork]
 #endif
 
@@ -713,7 +713,7 @@ std::unique_ptr<MinecraftInstance> InstanceList::loadInstance(const InstanceId& 
     instanceSettings->registerSetting("InstanceType", "");
 
     const QString instType = instanceSettings->get("InstanceType").toString();
-#ifdef Q_OS_WIN
+#ifdef PRISM_BEDROCK
     if (instType == Bedrock::INSTANCE_TYPE) {  // [bedrock-fork]
         return Bedrock::loadInstance(m_globalSettings, std::move(instanceSettings), instanceRoot);
     }

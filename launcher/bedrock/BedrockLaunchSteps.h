@@ -3,7 +3,11 @@
 #pragma once
 
 #include <QPointer>
+#include <QProcess>
+#include <QStringList>
 #include <QTimer>
+
+class QMessageBox;
 
 #include "launch/LaunchStep.h"
 
@@ -29,7 +33,8 @@ class InstallStep : public LaunchStep {
     bool m_waitedForList = false;
 };
 
-/// Registers the version with Windows, starts it and waits for the game to exit (for playtime tracking).
+/// Windows: registers the version with Windows, starts it and waits for the game to exit (for playtime tracking).
+/// Linux: points BedrockOnLinux at the version, then runs its setup (once per version) and play commands.
 class RunStep : public LaunchStep {
     Q_OBJECT
    public:
@@ -39,8 +44,23 @@ class RunStep : public LaunchStep {
     bool abort() override;
 
    private:
+#ifdef Q_OS_WIN
     void activate();
     void poll();
+#else
+    void runNext();
+    void onOutput(QProcess::ProcessChannel channel);
+    /// `login` prints a device-code link; show it, since the console window is often hidden.
+    void showSignIn(const QString& url, const QString& code);
+    void closeSignIn();
+    QPointer<QMessageBox> m_signIn;
+    QString m_bol;
+    QStringList m_queue;
+    QString m_current;
+    QPointer<QProcess> m_proc;
+    QByteArray m_partial[2];
+    bool m_aborting = false;
+#endif
     void done();
 
     BedrockInstance* m_inst;

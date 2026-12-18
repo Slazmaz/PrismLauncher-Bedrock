@@ -3,6 +3,8 @@
 
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QStandardPaths>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPointer>
@@ -12,7 +14,9 @@
 
 #include <algorithm>
 
+#ifdef Q_OS_WIN
 #include <windows.h>
+#endif
 
 namespace Bedrock {
 
@@ -38,6 +42,72 @@ QString Store::cacheDir() const
     return QDir(m_root).filePath("cache");
 }
 
+QString Store::bolHome() const
+{
+    return QDir(m_root).filePath("bedrock-on-linux");
+}
+
+static QJsonObject readJson(const QString& path)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
+    return QJsonDocument::fromJson(f.readAll()).object();
+}
+
+static bool writeJson(const QString& path, const QJsonObject& o)
+{
+    QSaveFile f(path);
+    if (!f.open(QIODevice::WriteOnly))
+        return false;
+    f.write(QJsonDocument(o).toJson());
+    return f.commit();
+}
+
+QString Store::bolExecutable() const
+{
+    const QString saved = readJson(QDir(m_root).filePath("linux.json")).value("bolExecutable").toString();
+    if (!saved.isEmpty() && QFileInfo(saved).isExecutable())
+        return saved;
+    return QStandardPaths::findExecutable("bedrock-on-linux");
+}
+
+void Store::setBolExecutable(const QString& path)
+{
+    const QString file = QDir(m_root).filePath("linux.json");
+    auto o = readJson(file);
+    o["bolExecutable"] = path;
+    writeJson(file, o);
+}
+
+bool Store::pointBolAt(const InstalledVersion& v, QString* error) const
+{
+    // BedrockOnLinux runs whatever build <BOL_HOME>/content links to and reads game_dir from settings.json.
+    const QString home = bolHome();
+    QDir().mkpath(home);
+    const QString content = QDir(home).filePath("content");
+    const QFileInfo ci(content);
+    if (ci.isSymLink() || ci.isFile())
+        QFile::remove(content);
+    else if (ci.isDir())
+        QDir(content).removeRecursively();
+    if (!QFile::link(v.dir, content)) {
+        if (error)
+            *error = QObject::tr("Could not link %1 to %2.").arg(content, v.dir);
+        return false;
+    }
+    const QString settings = QDir(home).filePath("settings.json");
+    auto o = readJson(settings);
+    o["game_dir"] = v.dir;
+    o["mc_version"] = v.name;
+    if (!writeJson(settings, o)) {
+        if (error)
+            *error = QObject::tr("Could not write %1.").arg(settings);
+        return false;
+    }
+    return true;
+}
+
 QString Store::uwpDataParkingDir(const QString& family) const
 {
     // Must be on the same volume as %LOCALAPPDATA%\Packages so worlds can be moved (not copied).
@@ -61,7 +131,8 @@ QList<InstalledVersion> Store::installed() const
         v.kind = o.value("kind").toString() == "gdk" ? PackageKind::Gdk : PackageKind::Uwp;
         v.installedAt = QDateTime::fromString(o.value("installedAt").toString(), Qt::ISODate);
         v.dir = QDir::toNativeSeparators(entry.absoluteFilePath());
-        if (!v.name.isEmpty() && QFile::exists(QDir(v.dir).filePath("AppxManifest.xml")))
+        // Archives built on Linux may name it appxmanifest.xml; Linux file names are case-sensitive.
+        if (!v.name.isEmpty() && !QDir(v.dir).entryList({ "AppxManifest.xml" }, QDir::Files).isEmpty())
             result << v;
     }
     std::sort(result.begin(), result.end(), [](const InstalledVersion& a, const InstalledVersion& b) {
@@ -112,6 +183,11 @@ void Store::runPowerShell(QObject* ctx, const QString& script, PsCallback cb)
                              .arg(script);
     const QByteArray utf16(reinterpret_cast<const char*>(full.utf16()), full.size() * 2);
 
+#ifndef Q_OS_WIN
+    Q_UNUSED(utf16)
+    cb({ false, {}, QObject::tr("PowerShell is only available on Windows.") });
+    return;
+#else
     auto* proc = new QProcess();
     proc->setCreateProcessArgumentsModifier(
         [](QProcess::CreateProcessArguments* args) { args->flags |= CREATE_NO_WINDOW; });
@@ -134,6 +210,7 @@ void Store::runPowerShell(QObject* ctx, const QString& script, PsCallback cb)
     });
     proc->start("powershell.exe", { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand",
                                     QString::fromLatin1(utf16.toBase64()) });
+#endif
 }
 
 QString Store::psUnregisterSnippet(const QString& packageName, const QString& family, const QString& parkingDir)
@@ -161,6 +238,12 @@ if ($pkg) {
 
 void Store::queryRegistered(const QString& packageName, std::function<void(RegisteredPackage)> cb)
 {
+#ifndef Q_OS_WIN
+    // Nothing is registered with an OS package manager on Linux.
+    Q_UNUSED(packageName)
+    cb({});
+    return;
+#endif
     const QString script = QStringLiteral(R"PS(
 $p = Get-AppxPackage -Name %1 | Select-Object -First 1
 if ($p) {
@@ -218,6 +301,13 @@ Start-Process -FilePath 'explorer.exe' -ArgumentList ('shell:AppsFolder\' + %3 +
 
 void Store::removeVersion(const InstalledVersion& v, PsCallback cb)
 {
+#ifndef Q_OS_WIN
+    if (QDir(v.dir).removeRecursively())
+        cb({ true, {}, {} });
+    else
+        cb({ false, {}, QObject::tr("Could not delete %1.").arg(v.dir) });
+    return;
+#endif
     const QString park = uwpDataParkingDir(v.packageFamily());
     const QString script = QStringLiteral(R"PS(
 $dir = %1

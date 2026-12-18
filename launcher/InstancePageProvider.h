@@ -17,7 +17,7 @@
 #include "ui/pages/instance/TexturePackPage.h"
 #include "ui/pages/instance/VersionPage.h"
 #include "ui/pages/instance/WorldListPage.h"
-#ifdef Q_OS_WIN
+#ifdef PRISM_BEDROCK
 #include "bedrock/BedrockIntegration.h"  // [bedrock-fork]
 #endif
 
@@ -29,7 +29,7 @@ class InstancePageProvider : protected QObject, public BasePageProvider {
     virtual ~InstancePageProvider() = default;
     virtual QList<BasePage*> getPages() override
     {
-#ifdef Q_OS_WIN
+#ifdef PRISM_BEDROCK
         if (Bedrock::isBedrockInstance(inst)) {  // [bedrock-fork]
             return Bedrock::instancePages(inst);
         }

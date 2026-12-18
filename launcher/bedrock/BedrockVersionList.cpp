@@ -89,6 +89,7 @@ void VersionList::fetch(const QString& url, const QString& cacheFile)
     QNetworkRequest req{ QUrl(url) };
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     req.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
+    req.setTransferTimeout(60000);  // abort when no data arrives for a minute
     auto* reply = m_nam.get(req);
     connect(reply, &QNetworkReply::finished, this, [this, reply, cacheFile] {
         reply->deleteLater();
